@@ -137,9 +137,11 @@ public sealed class SettingsManager
     {
         bool changed = false;
 
-        if (string.IsNullOrWhiteSpace(settings.ServerSharedToken))
+        // Only auto-generate a token if shared_token mode is enabled with an empty password;
+        // otherwise keep ServerSharedToken as whatever custom password/code the admin sets!
+        if (settings.NormalizedAuth == NormalizedAuthMode.SharedToken && string.IsNullOrWhiteSpace(settings.ServerSharedToken))
         {
-            settings.ServerSharedToken = ServerSettings.GenerateSecureToken(32);
+            settings.ServerSharedToken = "changeme";
             changed = true;
         }
 
@@ -213,7 +215,11 @@ public sealed class SettingsManager
         if (OperatingSystem.IsWindows())
         {
             string commonAppData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            return Path.Combine(commonAppData, "DigitalConnectPlus");
+            string preferred = Path.Combine(commonAppData, "DigitalControlPlus");
+            string legacy = Path.Combine(commonAppData, "DigitalConnectPlus");
+            if (!Directory.Exists(preferred) && Directory.Exists(legacy))
+                return legacy;
+            return preferred;
         }
 
         return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "data"));

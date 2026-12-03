@@ -17,10 +17,10 @@ internal sealed class SetupForm : Form
         var (isInstalled, oldVer, detectedDir) = InstallerEngine.DetectExistingInstallation();
 
         Text = uninstallMode
-            ? "Uninstall Digital Connect+ Server"
+            ? "Uninstall Digital Control+ Server"
             : isInstalled
-                ? $"Upgrade Digital Connect+ Server (to v{InstallerEngine.Version})"
-                : $"Install Digital Connect+ Server v{InstallerEngine.Version}";
+                ? $"Upgrade Digital Control+ Server (to v{InstallerEngine.Version})"
+                : $"Install Digital Control+ Server v{InstallerEngine.Version}";
 
         Size = new Size(640, 440);
         StartPosition = FormStartPosition.CenterScreen;
@@ -38,7 +38,7 @@ internal sealed class SetupForm : Form
         };
         header.Controls.Add(new Label
         {
-            Text = "Digital Connect+ Server",
+            Text = "Digital Control+ Server",
             ForeColor = Color.White,
             Font = new Font("Segoe UI Semibold", 14f, FontStyle.Bold),
             AutoSize = true,
@@ -47,7 +47,7 @@ internal sealed class SetupForm : Form
         header.Controls.Add(new Label
         {
             Text = uninstallMode
-                ? "Remove Digital Connect+ Server from this computer"
+                ? "Remove Digital Control+ Server from this computer"
                 : isInstalled
                     ? $"Update ready — your paired cars, database, and settings will be kept safely"
                     : "Runs automatically in the background with a taskbar icon for easy setup",
@@ -73,12 +73,12 @@ internal sealed class SetupForm : Form
                     _txtInstallDir.Text = fbd.SelectedPath;
             };
 
-            _chkStartService.Text = "Start Digital Connect+ automatically in the background (Recommended)";
+            _chkStartService.Text = "Start Digital Control+ automatically in the background (Recommended)";
             _chkStartService.Checked = true;
             _chkStartService.AutoSize = true;
             _chkStartService.Location = new Point(18, 72);
 
-            _chkLaunchTray.Text = "Open the Digital Connect+ dashboard when finished";
+            _chkLaunchTray.Text = "Open the Digital Control+ dashboard when finished";
             _chkLaunchTray.Checked = true;
             _chkLaunchTray.AutoSize = true;
             _chkLaunchTray.Location = new Point(18, 98);
@@ -159,8 +159,8 @@ internal sealed class SetupForm : Form
             _btnAction.Text = "Completed";
             MessageBox.Show(this,
                 _uninstallMode
-                    ? "Digital Connect+ Server has been uninstalled."
-                    : "Digital Connect+ Server has been installed/updated successfully!\n\nRemember to open the Tray Control Panel and set your purchased domain URL.",
+                    ? "Digital Control+ Server has been uninstalled."
+                    : "Digital Control+ Server has been installed/updated successfully!\n\nRemember to open the Tray Control Panel and set your purchased domain URL.",
                 InstallerEngine.ProductName,
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);

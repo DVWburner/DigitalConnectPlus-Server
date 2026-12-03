@@ -40,8 +40,15 @@ public sealed class OperatorAccessValidator
         string? bearer = ExtractBearerToken(http.Request.Headers.Authorization.FirstOrDefault());
         if (string.IsNullOrEmpty(bearer))
         {
+            string missingCode = mode == NormalizedAuthMode.SharedToken
+                ? "SERVER_PASSWORD_REQUIRED"
+                : "AUTH_TOKEN_REQUIRED";
+            string missingMsg = mode == NormalizedAuthMode.SharedToken
+                ? "This Digital Control+ Server is private. Enter the Server Password to connect."
+                : "Authorization: Bearer <token> header is required.";
+
             return (false, Results.Json(
-                new ApiErrorResponse { Error = "Authorization: Bearer <token> header is required." },
+                new ApiErrorResponse { Code = missingCode, Error = missingMsg },
                 statusCode: StatusCodes.Status401Unauthorized), null);
         }
 
@@ -50,7 +57,11 @@ public sealed class OperatorAccessValidator
             if (!AccountTokenService.FixedTimeVerifySharedToken(bearer, s.ServerSharedToken))
             {
                 return (false, Results.Json(
-                    new ApiErrorResponse { Error = "Invalid server Bearer token." },
+                    new ApiErrorResponse
+                    {
+                        Code = "INVALID_SERVER_PASSWORD",
+                        Error = "Incorrect Server Password."
+                    },
                     statusCode: StatusCodes.Status401Unauthorized), null);
             }
 

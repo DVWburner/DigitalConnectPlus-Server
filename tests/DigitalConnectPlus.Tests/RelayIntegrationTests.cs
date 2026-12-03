@@ -270,6 +270,9 @@ public sealed class RelayIntegrationTests
         Assert.NotNull(health);
         Assert.True(health.Ok);
         Assert.Equal("gen5w-digital-control-relay", health.Service);
+        Assert.Equal("Digital Control+ Server", health.Product);
+        Assert.Equal("private", health.AccessMode);
+        Assert.True(health.RequiresPassword);
         Assert.Equal(harness.Clock.NowMs, health.TimeMs);
     }
 
@@ -836,12 +839,18 @@ public sealed class RelayIntegrationTests
                 CarSignature = car.SignRegister(now)
             };
 
-            // Missing token -> 401
-            Assert.Equal(HttpStatusCode.Unauthorized, (await sharedHarness.Client.PostAsJsonAsync("/api/v1/cars/register", regReq)).StatusCode);
+            // Missing password -> 401 with code = SERVER_PASSWORD_REQUIRED
+            HttpResponseMessage missingResp = await sharedHarness.Client.PostAsJsonAsync("/api/v1/cars/register", regReq);
+            Assert.Equal(HttpStatusCode.Unauthorized, missingResp.StatusCode);
+            ApiErrorResponse? missingErr = await missingResp.Content.ReadFromJsonAsync<ApiErrorResponse>();
+            Assert.Equal("SERVER_PASSWORD_REQUIRED", missingErr!.Code);
 
-            // Wrong token -> 401
+            // Wrong password -> 401 with code = INVALID_SERVER_PASSWORD
             sharedHarness.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "wrong_token");
-            Assert.Equal(HttpStatusCode.Unauthorized, (await sharedHarness.Client.PostAsJsonAsync("/api/v1/cars/register", regReq)).StatusCode);
+            HttpResponseMessage wrongResp = await sharedHarness.Client.PostAsJsonAsync("/api/v1/cars/register", regReq);
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongResp.StatusCode);
+            ApiErrorResponse? wrongErr = await wrongResp.Content.ReadFromJsonAsync<ApiErrorResponse>();
+            Assert.Equal("INVALID_SERVER_PASSWORD", wrongErr!.Code);
 
             // Correct token -> 200 OK
             sharedHarness.Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "my_private_relay_secret_123");
@@ -1023,5 +1032,63 @@ public sealed class RelayIntegrationTests
         {
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public async Task CarManagement_ListNicknamePruneAndDelete_WorksCleanly()
+    {
+        await using var harness = new RelayTestHarness();
+        using var staleCar = new SimulatedCar();
+        using var activeCar = new SimulatedCar();
+        using var phone = new SimulatedPhone();
+
+        long t0 = harness.Clock.NowMs;
+        await harness.Client.PostAsJsonAsync("/api/v1/cars/register", new CarRegisterRequest
+        {
+            CarId = staleCar.CarId,
+            CarPublicKey = staleCar.PublicKeySpkiB64,
+            TimestampMs = t0,
+            CarSignature = staleCar.SignRegister(t0)
+        });
+
+        harness.Clock.Advance(TimeSpan.FromDays(40));
+        long tLater = harness.Clock.NowMs;
+        await harness.Client.PostAsJsonAsync("/api/v1/cars/register", new CarRegisterRequest
+        {
+            CarId = activeCar.CarId,
+            CarPublicKey = activeCar.PublicKeySpkiB64,
+            TimestampMs = tLater,
+            CarSignature = activeCar.SignRegister(tLater),
+            AuthorizedPhones =
+            [
+                new AuthorizedPhoneDto
+                {
+                    PhoneId = phone.PhoneId,
+                    PhoneName = "Pixel 9",
+                    Platform = "android",
+                    PhonePublicKey = phone.PublicKeySpkiB64,
+                    PairedAtMs = tLater - 1000,
+                    CarGrantSignature = activeCar.SignPairingGrant(phone, tLater - 1000)
+                }
+            ]
+        });
+
+        RelayDatabase db = harness.GetDatabase();
+        await db.SetCarAdminNoteAsync(activeCar.CarId, "My Daily Driver");
+
+        List<RegisteredCarSummaryDto> cars = await db.ListRegisteredCarsAsync(tLater);
+        Assert.Equal(2, cars.Count);
+        Assert.Equal("My Daily Driver", cars[0].AdminNote);
+        Assert.Contains("Pixel 9", cars[0].PairedPhonesSummary);
+
+        int pruned = await db.PruneInactiveCarsAsync(tLater - (30 * 86_400_000L));
+        Assert.Equal(1, pruned);
+
+        List<RegisteredCarSummaryDto> afterPrune = await db.ListRegisteredCarsAsync(tLater);
+        Assert.Single(afterPrune);
+        Assert.Equal(activeCar.CarId, afterPrune[0].CarId);
+
+        Assert.True(await db.DeleteCarAsync(activeCar.CarId));
+        Assert.Empty(await db.ListRegisteredCarsAsync(tLater));
     }
 }

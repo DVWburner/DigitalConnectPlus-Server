@@ -226,6 +226,30 @@ public sealed class RelayDatabase : IDisposable
                 await schemaCmd.ExecuteNonQueryAsync(ct);
             }
 
+            // Schema v2 migration: add optional admin_note column on cars for server-side car management UI
+            bool hasAdminNote = false;
+            await using (var colCmd = conn.CreateCommand())
+            {
+                colCmd.CommandText = "PRAGMA table_info(cars);";
+                await using var r = await colCmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    if (string.Equals(r.GetString(1), "admin_note", StringComparison.OrdinalIgnoreCase))
+                        hasAdminNote = true;
+                }
+            }
+
+            if (!hasAdminNote)
+            {
+                await using var alterCmd = conn.CreateCommand();
+                alterCmd.CommandText = """
+                    ALTER TABLE cars ADD COLUMN admin_note TEXT NULL;
+                    INSERT OR IGNORE INTO schema_migrations (version, applied_at_ms)
+                    VALUES (2, unixepoch('now') * 1000);
+                    """;
+                await alterCmd.ExecuteNonQueryAsync(ct);
+            }
+
             // Load or initialize persistent 32-byte JWT signing key
             await using var getKeyCmd = conn.CreateCommand();
             getKeyCmd.CommandText = "SELECT secret_value FROM server_secrets WHERE secret_key = 'jwt_signing_key';";
@@ -1269,6 +1293,136 @@ public sealed class RelayDatabase : IDisposable
         if (await r.ReadAsync(ct))
             return (r.GetInt32(0), r.GetInt32(1));
         return (0, 0);
+    }
+
+    public async Task<List<RegisteredCarSummaryDto>> ListRegisteredCarsAsync(long nowMs, CancellationToken ct = default)
+    {
+        await using var conn = await OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT
+                c.car_id,
+                c.admin_note,
+                c.created_at_ms,
+                c.last_seen_at_ms,
+                (SELECT COUNT(*) FROM authorized_phones ap WHERE ap.car_id = c.car_id) AS phone_count,
+                (SELECT GROUP_CONCAT(COALESCE(NULLIF(ap.phone_name, ''), ap.platform, ap.phone_id), ', ')
+                 FROM authorized_phones ap WHERE ap.car_id = c.car_id) AS phone_names,
+                (SELECT COUNT(*) FROM commands q WHERE q.car_id = c.car_id AND q.status = 'QUEUED' AND q.expires_at_ms > $nowMs) AS queued_count
+            FROM cars c
+            ORDER BY c.last_seen_at_ms DESC;
+            """;
+        cmd.Parameters.AddWithValue("$nowMs", nowMs);
+
+        var list = new List<RegisteredCarSummaryDto>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new RegisteredCarSummaryDto
+            {
+                CarId = r.GetString(0),
+                AdminNote = r.IsDBNull(1) ? null : r.GetString(1),
+                CreatedAtMs = r.GetInt64(2),
+                LastSeenAtMs = r.GetInt64(3),
+                PairedPhoneCount = r.GetInt32(4),
+                PairedPhonesSummary = r.IsDBNull(5) ? "" : r.GetString(5),
+                QueuedCommandCount = r.GetInt32(6)
+            });
+        }
+        return list;
+    }
+
+    public async Task<bool> DeleteCarAsync(string carId, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+
+            await using (var delNonces = conn.CreateCommand())
+            {
+                delNonces.Transaction = tx;
+                delNonces.CommandText = "DELETE FROM poll_nonces WHERE car_id = $carId;";
+                delNonces.Parameters.AddWithValue("$carId", carId);
+                await delNonces.ExecuteNonQueryAsync(ct);
+            }
+
+            int removed;
+            await using (var delCar = conn.CreateCommand())
+            {
+                delCar.Transaction = tx;
+                delCar.CommandText = "DELETE FROM cars WHERE car_id = $carId;";
+                delCar.Parameters.AddWithValue("$carId", carId);
+                removed = await delCar.ExecuteNonQueryAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
+            return removed > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<int> PruneInactiveCarsAsync(long cutoffLastSeenMs, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct);
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+
+            await using (var delNonces = conn.CreateCommand())
+            {
+                delNonces.Transaction = tx;
+                delNonces.CommandText = """
+                    DELETE FROM poll_nonces
+                    WHERE car_id IN (SELECT car_id FROM cars WHERE last_seen_at_ms < $cutoff);
+                    """;
+                delNonces.Parameters.AddWithValue("$cutoff", cutoffLastSeenMs);
+                await delNonces.ExecuteNonQueryAsync(ct);
+            }
+
+            int removed;
+            await using (var delCars = conn.CreateCommand())
+            {
+                delCars.Transaction = tx;
+                delCars.CommandText = "DELETE FROM cars WHERE last_seen_at_ms < $cutoff;";
+                delCars.Parameters.AddWithValue("$cutoff", cutoffLastSeenMs);
+                removed = await delCars.ExecuteNonQueryAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
+            return removed;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<bool> SetCarAdminNoteAsync(string carId, string? note, CancellationToken ct = default)
+    {
+        string? trimmed = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        if (trimmed is { Length: > 120 })
+            trimmed = trimmed[..120];
+
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            await using var conn = await OpenConnectionAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE cars SET admin_note = $note WHERE car_id = $carId;";
+            cmd.Parameters.AddWithValue("$note", (object?)trimmed ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$carId", carId);
+            return await cmd.ExecuteNonQueryAsync(ct) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     public void Dispose()

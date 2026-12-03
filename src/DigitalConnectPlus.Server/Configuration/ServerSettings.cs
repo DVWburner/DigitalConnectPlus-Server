@@ -13,11 +13,12 @@ public enum NormalizedAuthMode
 
 public static class ServerConstants
 {
-    public const string ProductName = "Digital Connect+ Server";
-    public const string WindowsServiceName = "DigitalConnectPlusService";
+    public const string ProductName = "Digital Control+ Server";
+    public const string WindowsServiceName = "DigitalControlPlusService";
+    public const string LegacyWindowsServiceName = "DigitalConnectPlusService";
     public const string HealthServiceId = "gen5w-digital-control-relay";
-    public const string Version = "1.0.0";
-    public const string AdminPipeName = "DigitalConnectPlus.AdminIpc.v1";
+    public const string Version = "1.1.0";
+    public const string AdminPipeName = "DigitalControlPlus.AdminIpc.v1";
 
     public const int DefaultMaxBodyBytes = 262_144; // 256 KB (matches client MAX_HTTP_BYTES)
     public const long DefaultClockSkewMs = 90_000;  // ±90 seconds

@@ -4,9 +4,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>DigitalConnectPlus.Server</AssemblyName>
-    <Product>Digital Connect+ Server</Product>
-    <Version>1.0.0</Version>
+    <AssemblyName>DigitalControlPlus.Server</AssemblyName>
+    <Product>Digital Control+ Server</Product>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

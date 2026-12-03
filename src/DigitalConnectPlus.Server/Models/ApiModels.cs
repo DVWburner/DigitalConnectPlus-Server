@@ -16,6 +16,10 @@ public sealed class ApiErrorResponse
     [JsonPropertyName("ok")]
     public bool Ok { get; init; } = false;
 
+    [JsonPropertyName("code")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Code { get; init; }
+
     [JsonPropertyName("error")]
     public required string Error { get; init; }
 }
@@ -28,8 +32,17 @@ public sealed class HealthResponse
     [JsonPropertyName("service")]
     public required string Service { get; init; }
 
+    [JsonPropertyName("product")]
+    public string Product { get; init; } = Configuration.ServerConstants.ProductName;
+
     [JsonPropertyName("version")]
     public required string Version { get; init; }
+
+    [JsonPropertyName("accessMode")]
+    public string AccessMode { get; init; } = "open";
+
+    [JsonPropertyName("requiresPassword")]
+    public bool RequiresPassword { get; init; }
 
     [JsonPropertyName("timeMs")]
     public required long TimeMs { get; init; }
@@ -397,4 +410,15 @@ public sealed class ApiTokenSummaryDto
     public bool IsRevoked { get; set; }
     public long CreatedAtMs { get; set; }
     public long? LastUsedAtMs { get; set; }
+}
+
+public sealed class RegisteredCarSummaryDto
+{
+    public string CarId { get; set; } = "";
+    public string? AdminNote { get; set; }
+    public int PairedPhoneCount { get; set; }
+    public string PairedPhonesSummary { get; set; } = "";
+    public int QueuedCommandCount { get; set; }
+    public long CreatedAtMs { get; set; }
+    public long LastSeenAtMs { get; set; }
 }

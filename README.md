@@ -1,10 +1,10 @@
-# Digital Connect+ Server
+# Digital Control+ Server
 
 > **Note:** This project was built with AI (Google Antigravity).
 
-**Digital Connect+ Server** is a self-contained **.NET 10** Zero-Trust End-to-End Encrypted (E2EE) Relay Server for **Gen5W Digital Control** (in-car Android 4.4.2 head-unit daemon + Android & iOS companion apps).
+**Digital Control+ Server** (`v1.1.0`) is a self-contained **.NET 10** Zero-Trust End-to-End Encrypted (E2EE) Relay Server for **Digital Control+** (in-car Android 4.4.2 head-unit daemon + Android & iOS companion apps).
 
-It runs natively on Windows as a resilient **Windows Service** (`DigitalConnectPlusService`) paired with a **System Tray Control Panel** (`DigitalConnectPlus.Tray.exe`), backed by an embedded WAL-mode **SQLite** database (`%ProgramData%\DigitalConnectPlus\data\digitalconnect.db`) with zero external database dependencies.
+It runs natively on Windows as a resilient **Windows Service** (`DigitalControlPlusService`) paired with an intuitive **System Tray Control Panel** (`DigitalControlPlus.Tray.exe`), backed by an embedded WAL-mode **SQLite** database (`%ProgramData%\DigitalControlPlus\data\digitalconnect.db`) with zero external database dependencies.
 
 ---
 
@@ -15,59 +15,30 @@ It runs natively on Windows as a resilient **Windows Service** (`DigitalConnectP
   - Verifies NIST P-256 (`secp256r1` / `prime256v1`) 91-byte X.509 SPKI DER public keys and ASN.1 DER `SHA256withECDSA` signatures across all **7 `GEN5W-*-V1|...` canonical strings**.
   - Enforces **Trust-On-First-Use (TOFU)** car key pinning, car-signed `PairingGrant` verification (`GEN5W-GRANT-V1`), ±90s clock-skew bounds, and 5-minute poll nonce replay protection.
   - Relays `e2ee` command envelopes and `encryptedTelemetry` blobs opaquely without ever decrypting or mutating signed fields.
+- **Simple Two-Mode Server Access (`Open` vs. `Private Password`)**:
+  - **Open Server** (`device_pop_only`): Anyone with your Server URL can link their car and Bluetooth-paired phone(s). Cryptographic key pinning and Bluetooth `PairingGrant` keep every vehicle 100% isolated.
+  - **Private Server** (`shared_token`): Set any memorable fixed Server Password / Invite Code to gatekeep access to your server. Exposes `"requiresPassword": true` on `/api/v1/health` and returns `"code": "SERVER_PASSWORD_REQUIRED"` / `"INVALID_SERVER_PASSWORD"` on `401` so client apps prompt cleanly when needed.
+- **Built-In Server Car Management**:
+  - View all registered cars, paired phone names, waiting commands, and last-seen status (`Online now`, `5m ago`, `14d ago`).
+  - Label cars with friendly nicknames, remove individual cars, or bulk-clean inactive cars (`> 7 / 30 / 60 / 90 days`).
 - **Strict 5-Minute TTL, Instant Long-Polling, & Atomic Cancellation**:
   - Generation-numbered in-memory wait channels wake waiting `POST /api/v1/car/poll` requests (`waitSeconds` up to 15s) in milliseconds when `POST /api/v1/commands` arrives.
   - Enforces a strict 5-minute (`300s`) command timeout lazily on reads/polls/cancels and via a 15-second background sweeper (plus automatic pruning of >24h terminal commands and >10m nonces).
-  - Supports instant signed command cancellation (`DELETE /api/v1/commands/{commandId}`) with `409 Conflict` if already executed or expired.
-- **Blank Default Domain & Flexible Network Binding**:
-  - `PublicUrl` and `CustomBindUrl` **start completely blank (`""`)** — enter whatever domain you purchased in the System Tray Control Panel.
-  - Customize **Listening Interface / IP** (`0.0.0.0`, `::`, `127.0.0.1`, or any specific NIC IP), **Port**, and choose between **Kestrel** (direct socket listener) or **Windows `HTTP.sys`** (URL prefix binding capable of sharing port 443 alongside IIS).
-- **Windows Certificate Store + Built-in Let's Encrypt Auto-Renewal**:
-  - **Windows Certificate Store**: Pick directly from `LocalMachine\My`, `LocalMachine\WebHosting`, or `CurrentUser\My` by Thumbprint or automatic SAN/Hostname matching (auto-reloads certificates renewed by `win-acme` / `Certify The Web` with zero downtime).
-  - **Built-in Let's Encrypt ACMEv2 Auto-Renew**: Native RFC 8555 ACMEv2 client (HTTP-01 challenge) automatically issues and renews NIST P-256 certificates with full ISRG intermediate chains 30 days before expiration.
-  - **Gen5W Android 4.4.2 KitKat TLS Compatibility**: Explicitly serves `TLS 1.2` + `TLS 1.3` with `prime256v1` (`secp256r1`) & `secp384r1` curves, full intermediate chains, and **zero HTTP redirects** on `/api/v1/*`.
+- **Guided Setup, Blank Default Domain, Windows Cert Store, & Let's Encrypt Auto-Renewal**:
+  - `PublicUrl` starts completely blank (`""`) — enter the domain you purchased in the Tray Control Panel and click **Test Connection**.
+  - Supports **Let's Encrypt ACMEv2 Auto-Renew**, **Windows Certificate Store** (auto-matching renewals), **PFX files**, or **Behind Reverse Proxy / Firewall** (auto-detecting LAN gateway IPs).
+  - **Gen5W Android 4.4.2 KitKat TLS Compatibility**: Serves `TLS 1.2` + `TLS 1.3` with `prime256v1` (`secp256r1`) & `secp384r1` curves, full intermediate chains, and zero HTTP redirects on `/api/v1/*`.
 - **Single-File Distribution & Seamless In-Place Upgrades**:
-  - Distribute `dist\DigitalConnectPlus-Setup.exe` — a single self-contained `.exe` (no pre-installed .NET runtime needed).
-  - Running a newer `DigitalConnectPlus-Setup.exe` on top of an existing installation automatically stops the running service & tray app, backs up and preserves `%ProgramData%\DigitalConnectPlus\` (SQLite DB, certs, keys, `settings.json`), upgrades binaries in `C:\Program Files\Digital Connect+ Server\`, and restarts the service.
+  - Distribute `dist\DigitalControlPlus-Setup.exe` — running a newer version over an existing install (including earlier `Digital Connect+` v1.0 installs) automatically migrates and preserves your SQLite DB, certificates, and settings.
 
 ---
 
-## Quick Start (Windows Installer & Upgrade)
+## Quick Start
 
-1. Run **`dist\DigitalConnectPlus-Setup.exe`** (or run `DigitalConnectPlus-Setup.exe /silent` for unattended installation/upgrade).
-2. The System Tray icon (**Digital Connect+ Server**) appears in the Windows taskbar notification area and opens the **Control Panel**:
-   - **Network & URL Binding**: Enter the domain you bought into **Public Domain / URL** (starts blank), pick your **Listening Interface** and **Port**, and choose `Kestrel` or `HttpSys`.
-   - **TLS & Let's Encrypt**: Select **Windows Certificate Store** (click *Browse Windows Cert Store...* or leave *Hostname Auto-Match* checked) or **Let's Encrypt Auto-Renew** (enable HTTP Challenge Port 80 if Let's Encrypt validates directly against this server, enter your email, and click *Issue / Renew Let's Encrypt Certificate Now*).
-   - **Security, Auth & Quotas**: Select your `AUTH_MODE`:
-     - `device_pop_only` (`open`): Personal Zero-Trust ECDSA PoP + Car PairingGrant (default).
-     - `shared_token`: Require `Authorization: Bearer <ServerSharedToken>` + ECDSA PoP (click *Copy* to paste into your Gen5W phone & car app settings).
-     - `account_plus_device_pop` (`accounts`): Multi-user accounts (`/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/me`) & static `dcp_...` API tokens with per-account car quotas.
-3. Click **Save & Apply Configuration**.
+1. Run **`dist\DigitalControlPlus-Setup.exe`** (supports `/silent` and `/uninstall`).
+2. Open **Digital Control+ Server** from the Windows taskbar tray:
+   - **Connection & SSL**: Enter your domain name and select your connection style (*Let's Encrypt*, *Behind Firewall / Reverse Proxy*, or *Existing Windows Certificate*).
+   - **Access & Protection**: Keep **Open Server** or switch to **Private Server** and set a Server Password.
+   - Click **Save Changes**, then click **Test Connection** in the top bar.
 
----
-
-## CLI Administration (Headless / Multi-User Tokens)
-
-```powershell
-# Show active paths and configuration
-.\DigitalConnectPlus.Server.exe config show
-
-# Issue, list, or revoke API tokens for AUTH_MODE=accounts / account_plus_device_pop
-.\DigitalConnectPlus.Server.exe token create "Alice Ioniq 5" --max-cars 2
-.\DigitalConnectPlus.Server.exe token list
-.\DigitalConnectPlus.Server.exe token revoke 1
-```
-
----
-
-## Building & Running Automated Tests from Source
-
-```powershell
-# Run all 12 E2EE, ECDSA DER, Long-Poll, 5-Min TTL, Auth Mode, & TLS 1.2 Integration Tests
-dotnet test .\DigitalConnectPlus.slnx -c Release
-
-# Build dist\DigitalConnectPlus-Setup.exe and dist\DigitalConnectPlus-Portable-win-x64.zip
-powershell -ExecutionPolicy Bypass -File .\build-installer.ps1
-```
-
-Reverse-proxy & container examples (configured for Gen5W Android 4.4.2 TLS 1.2 + `prime256v1` compatibility) are located in [`deploy/`](deploy/).
+See [CLIENT_HANDOFF.md](CLIENT_HANDOFF.md) for the complete client-side integration contract.

@@ -6,10 +6,10 @@ namespace DigitalConnectPlus.Server.Cli;
 
 /// <summary>
 /// Built-in CLI commands for headless server operators:
-///   DigitalConnectPlus.Server.exe token create &lt;label&gt; [--max-cars N]
-///   DigitalConnectPlus.Server.exe token list
-///   DigitalConnectPlus.Server.exe token revoke &lt;id&gt;
-///   DigitalConnectPlus.Server.exe config show
+///   DigitalControlPlus.Server.exe token create &lt;label&gt; [--max-cars N]
+///   DigitalControlPlus.Server.exe token list
+///   DigitalControlPlus.Server.exe token revoke &lt;id&gt;
+///   DigitalControlPlus.Server.exe config show
 /// </summary>
 public static class AdminCliHandler
 {
@@ -37,7 +37,7 @@ public static class AdminCliHandler
         if (cmd == "config")
         {
             ServerSettings s = settingsManager.Current;
-            Console.WriteLine($"Digital Connect+ Server v{ServerConstants.Version}");
+            Console.WriteLine($"Digital Control+ Server v{ServerConstants.Version}");
             Console.WriteLine($"Config File : {settingsManager.ConfigFilePath}");
             Console.WriteLine($"Database    : {db.DatabasePath}");
             Console.WriteLine($"Public URL  : {(string.IsNullOrEmpty(s.PublicUrl) ? "(blank - not configured yet)" : s.PublicUrl)}");
@@ -109,11 +109,11 @@ public static class AdminCliHandler
         Console.WriteLine($"""
             {ServerConstants.ProductName} v{ServerConstants.Version}
             Usage:
-              DigitalConnectPlus.Server.exe                        (Runs server / Windows Service)
-              DigitalConnectPlus.Server.exe config show            (Displays paths & active settings)
-              DigitalConnectPlus.Server.exe token create <label> [--max-cars N]
-              DigitalConnectPlus.Server.exe token list
-              DigitalConnectPlus.Server.exe token revoke <id>
+              DigitalControlPlus.Server.exe                        (Runs server / Windows Service)
+              DigitalControlPlus.Server.exe config show            (Displays paths & active settings)
+              DigitalControlPlus.Server.exe token create <label> [--max-cars N]
+              DigitalControlPlus.Server.exe token list
+              DigitalControlPlus.Server.exe token revoke <id>
             """);
     }
 }

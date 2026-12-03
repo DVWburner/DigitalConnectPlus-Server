@@ -23,15 +23,21 @@ public static class RelayEndpoints
             return Results.NotFound();
         });
 
-        // 1. Public Health Check (no Bearer token required)
-        IResult HandleHealth(TimeProvider timeProvider) =>
-            Results.Ok(new HealthResponse
+        // 1. Public Health Check & Access Mode Discovery (no password required)
+        IResult HandleHealth(SettingsManager settingsManager, TimeProvider timeProvider)
+        {
+            bool requiresPwd = settingsManager.Current.NormalizedAuth != NormalizedAuthMode.OpenDevicePopOnly;
+            return Results.Ok(new HealthResponse
             {
                 Ok = true,
                 Service = ServerConstants.HealthServiceId,
+                Product = ServerConstants.ProductName,
                 Version = ServerConstants.Version,
+                AccessMode = requiresPwd ? "private" : "open",
+                RequiresPassword = requiresPwd,
                 TimeMs = timeProvider.GetUtcNow().ToUnixTimeMilliseconds()
             });
+        }
 
         app.MapGet("/api/v1/health", HandleHealth);
         app.MapGet("/health", HandleHealth);

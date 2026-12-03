@@ -77,6 +77,17 @@ public sealed class TrayApiTokenDto
     public long? LastUsedAtMs { get; set; }
 }
 
+public sealed class TrayRegisteredCarDto
+{
+    public string CarId { get; set; } = "";
+    public string? AdminNote { get; set; }
+    public int PairedPhoneCount { get; set; }
+    public string PairedPhonesSummary { get; set; } = "";
+    public int QueuedCommandCount { get; set; }
+    public long CreatedAtMs { get; set; }
+    public long LastSeenAtMs { get; set; }
+}
+
 public sealed class TrayIpcCommand
 {
     public string Action { get; set; } = "";
@@ -84,6 +95,9 @@ public sealed class TrayIpcCommand
     public string? TokenLabel { get; set; }
     public int? MaxCars { get; set; }
     public int? TokenId { get; set; }
+    public string? CarId { get; set; }
+    public string? CarNote { get; set; }
+    public int? InactiveDays { get; set; }
 }
 
 public sealed class TrayIpcResponse
@@ -94,13 +108,14 @@ public sealed class TrayIpcResponse
     public TrayLiveStatusDto? Status { get; set; }
     public TrayServerSettings? Settings { get; set; }
     public List<TrayApiTokenDto>? ApiTokens { get; set; }
+    public List<TrayRegisteredCarDto>? Cars { get; set; }
     public string? CreatedPlainToken { get; set; }
 }
 
 internal static class AdminIpcClient
 {
-    public const string PipeName = "DigitalConnectPlus.AdminIpc.v1";
-    public const string ServiceName = "DigitalConnectPlusService";
+    public const string PipeName = "DigitalControlPlus.AdminIpc.v1";
+    public const string ServiceName = "DigitalControlPlusService";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -121,7 +136,13 @@ internal static class AdminIpcClient
         string? env = Environment.GetEnvironmentVariable("DCP_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(env))
             return Path.GetFullPath(env);
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DigitalConnectPlus");
+
+        string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        string preferred = Path.Combine(common, "DigitalControlPlus");
+        string legacy = Path.Combine(common, "DigitalConnectPlus");
+        if (!Directory.Exists(preferred) && Directory.Exists(legacy))
+            return legacy;
+        return preferred;
     }
 
     public static string GetConfigFilePath() =>
@@ -200,18 +221,13 @@ internal static class AdminIpcClient
             }
             catch { }
         }
-        return new TrayServerSettings
-        {
-            ServerSharedToken = GenerateRandomToken()
-        };
+        return new TrayServerSettings();
     }
 
     public static void SaveSettingsDirectToDisk(TrayServerSettings settings)
     {
         string path = GetConfigFilePath();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        if (string.IsNullOrWhiteSpace(settings.ServerSharedToken))
-            settings.ServerSharedToken = GenerateRandomToken();
 
         string json = JsonSerializer.Serialize(settings, JsonOpts);
         string tmp = path + ".tmp";

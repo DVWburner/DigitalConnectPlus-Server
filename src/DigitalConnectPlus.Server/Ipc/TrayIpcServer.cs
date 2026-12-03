@@ -18,6 +18,9 @@ public sealed class IpcCommandMessage
     public string? TokenLabel { get; set; }
     public int? MaxCars { get; set; }
     public int? TokenId { get; set; }
+    public string? CarId { get; set; }
+    public string? CarNote { get; set; }
+    public int? InactiveDays { get; set; }
 }
 
 public sealed class IpcResponseMessage
@@ -28,6 +31,7 @@ public sealed class IpcResponseMessage
     public ServerLiveStatusDto? Status { get; set; }
     public ServerSettings? Settings { get; set; }
     public List<ApiTokenSummaryDto>? ApiTokens { get; set; }
+    public List<RegisteredCarSummaryDto>? Cars { get; set; }
     public string? CreatedPlainToken { get; set; }
 }
 
@@ -220,6 +224,15 @@ public sealed class TrayIpcServer : BackgroundService
             };
         }
 
+        if (action == "list_cars")
+        {
+            return new IpcResponseMessage
+            {
+                Ok = true,
+                Cars = await _db.ListRegisteredCarsAsync(nowMs, ct)
+            };
+        }
+
         if (!callerIsAdmin)
         {
             return new IpcResponseMessage
@@ -305,6 +318,45 @@ public sealed class TrayIpcServer : BackgroundService
                     Ok = revoked,
                     Message = revoked ? "Token revoked." : "Token not found.",
                     ApiTokens = await _db.ListApiTokensAsync(ct)
+                };
+
+            case "delete_car":
+                if (string.IsNullOrWhiteSpace(cmd.CarId))
+                    return new IpcResponseMessage { Ok = false, Message = "Missing carId." };
+                bool deleted = await _db.DeleteCarAsync(cmd.CarId.Trim(), ct);
+                if (deleted)
+                    _metrics.LogEvent("CAR", $"Removed car {cmd.CarId.Trim()} via Car Manager.");
+                return new IpcResponseMessage
+                {
+                    Ok = deleted,
+                    Message = deleted ? "Car removed from server." : "Car not found.",
+                    Cars = await _db.ListRegisteredCarsAsync(nowMs, ct)
+                };
+
+            case "prune_inactive_cars":
+                int days = Math.Clamp(cmd.InactiveDays ?? 30, 1, 3650);
+                long cutoffMs = nowMs - (days * 86_400_000L);
+                int pruned = await _db.PruneInactiveCarsAsync(cutoffMs, ct);
+                if (pruned > 0)
+                    _metrics.LogEvent("CAR", $"Cleaned up {pruned} car(s) inactive for >{days} day(s).");
+                return new IpcResponseMessage
+                {
+                    Ok = true,
+                    Message = pruned > 0
+                        ? $"Removed {pruned} car(s) not seen in the last {days} days."
+                        : $"No cars were inactive for more than {days} days.",
+                    Cars = await _db.ListRegisteredCarsAsync(nowMs, ct)
+                };
+
+            case "set_car_note":
+                if (string.IsNullOrWhiteSpace(cmd.CarId))
+                    return new IpcResponseMessage { Ok = false, Message = "Missing carId." };
+                bool noted = await _db.SetCarAdminNoteAsync(cmd.CarId.Trim(), cmd.CarNote, ct);
+                return new IpcResponseMessage
+                {
+                    Ok = noted,
+                    Message = noted ? "Saved car label." : "Car not found.",
+                    Cars = await _db.ListRegisteredCarsAsync(nowMs, ct)
                 };
 
             default:

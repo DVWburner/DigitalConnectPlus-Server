@@ -23,7 +23,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _iconWarning = TrayIcons.CreateStatusIcon(Color.FromArgb(241, 196, 15));
         _iconStopped = TrayIcons.CreateStatusIcon(Color.FromArgb(231, 76, 60));
 
-        _mnuStatusHeader = new ToolStripMenuItem("Digital Connect+ Server (Checking...)") { Enabled = false };
+        _mnuStatusHeader = new ToolStripMenuItem("Digital Control+ Server (Checking...)") { Enabled = false };
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_mnuStatusHeader);
@@ -46,7 +46,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _notifyIcon = new NotifyIcon
         {
             Icon = _iconWarning,
-            Text = "Digital Connect+ Server",
+            Text = "Digital Control+ Server",
             ContextMenuStrip = menu,
             Visible = true
         };
@@ -82,15 +82,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             bool urlBlank = string.IsNullOrWhiteSpace(ipc.Status.PublicUrl);
             _notifyIcon.Icon = urlBlank ? _iconWarning : _iconRunning;
             _notifyIcon.Text = urlBlank
-                ? "Digital Connect+ Server: Running (Set Domain)"
-                : $"Digital Connect+ Server: Online ({ipc.Status.RequestsLastMinute} req/m)";
+                ? "Digital Control+ Server: Running (Set Domain)"
+                : $"Digital Control+ Server: Online ({ipc.Status.RequestsLastMinute} req/m)";
             _mnuStatusHeader.Text = $"Status: Online ({ipc.Status.RegisteredCarCount} cars, {ipc.Status.RequestsLastMinute} req/m)";
         }
         else
         {
             _notifyIcon.Icon = _iconStopped;
             string st = svcInstalled ? svcStatus?.ToString() ?? "Stopped" : "Service Not Installed";
-            _notifyIcon.Text = $"Digital Connect+ Server: {st}";
+            _notifyIcon.Text = $"Digital Control+ Server: {st}";
             _mnuStatusHeader.Text = $"Status: {st}";
         }
     }
@@ -128,8 +128,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        const string mutexName = @"Local\DigitalConnectPlus.Tray.SingleInstance";
-        const string eventName = @"Local\DigitalConnectPlus.Tray.ShowControlPanel";
+        const string mutexName = @"Local\DigitalControlPlus.Tray.SingleInstance";
+        const string eventName = @"Local\DigitalControlPlus.Tray.ShowControlPanel";
 
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
         using var mutex = new Mutex(true, mutexName, out bool createdNew);

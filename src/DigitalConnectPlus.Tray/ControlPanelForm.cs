@@ -13,6 +13,11 @@ internal sealed class ControlPanelForm : Form
         public override string ToString() => Label;
     }
 
+    private sealed record PruneDaysChoice(int Days, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
     private readonly System.Windows.Forms.Timer _pollTimer;
     private TrayServerSettings _loadedSettings = new();
     private bool _settingsLoadedOnce;
@@ -40,25 +45,28 @@ internal sealed class ControlPanelForm : Form
     private readonly Label _valCertSummary = new();
     private readonly ListBox _lstEvents = new();
 
-    // Tab 2: Connection & SSL (Guided!)
+    // Tab 2: Registered Cars (Car Management)
+    private readonly ListView _lstCars = new();
+    private readonly Label _lblCarsCountSummary = new();
+    private readonly TextBox _txtCarNote = new();
+    private readonly ComboBox _cmbPruneDays = new();
+
+    // Tab 3: Connection & SSL
     private readonly TextBox _txtDomain = new();
     private readonly RadioButton _radLetsEncrypt = new();
     private readonly RadioButton _radReverseProxy = new();
     private readonly RadioButton _radExistingCert = new();
 
-    // Mode Card A: Automatic Let's Encrypt
     private readonly Panel _cardLetsEncrypt = new();
     private readonly TextBox _txtLeEmail = new();
     private readonly NumericUpDown _numLeHttpsPort = new();
     private readonly Button _btnIssueLeNow = new();
 
-    // Mode Card B: Behind Router / Reverse Proxy
     private readonly Panel _cardProxy = new();
     private readonly NumericUpDown _numProxyPort = new();
     private readonly ComboBox _cmbProxyProtocol = new();
     private readonly ComboBox _cmbProxyAdapter = new();
 
-    // Mode Card C: Existing Windows / PFX Certificate
     private readonly Panel _cardExistingCert = new();
     private readonly RadioButton _radWinCertAuto = new();
     private readonly RadioButton _radWinCertPick = new();
@@ -69,17 +77,12 @@ internal sealed class ControlPanelForm : Form
     private readonly NumericUpDown _numCertPort = new();
     private readonly ComboBox _cmbCertAdapter = new();
 
-    // Tab 3: Access & Protection
-    private readonly RadioButton _radAuthPersonalAuto = new();
-    private readonly RadioButton _radAuthSharedKey = new();
-    private readonly RadioButton _radAuthMultiUser = new();
-    private readonly Panel _pnlSharedKeyCard = new();
-    private readonly TextBox _txtSharedToken = new();
-    private readonly Panel _pnlMultiUserCard = new();
-    private readonly CheckBox _chkAllowPublicReg = new();
-    private readonly NumericUpDown _numMaxCars = new();
-    private readonly ListView _lstApiTokens = new();
-    private readonly TextBox _txtNewTokenLabel = new();
+    // Tab 4: Access & Protection (Simplified: Open vs Private Password/Code)
+    private readonly RadioButton _radAuthOpen = new();
+    private readonly RadioButton _radAuthPrivateCode = new();
+    private readonly Panel _pnlPrivateCodeCard = new();
+    private readonly TextBox _txtServerPassword = new();
+    private readonly CheckBox _chkShowServerPassword = new();
     private readonly NumericUpDown _numRateCar = new();
     private readonly NumericUpDown _numRateIp = new();
     private readonly NumericUpDown _numMaxQueued = new();
@@ -88,9 +91,9 @@ internal sealed class ControlPanelForm : Form
 
     public ControlPanelForm()
     {
-        Text = "Digital Connect+ Server";
-        Size = new Size(880, 690);
-        MinimumSize = new Size(840, 640);
+        Text = "Digital Control+ Server";
+        Size = new Size(910, 690);
+        MinimumSize = new Size(860, 640);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 9.5f);
         BackColor = Color.FromArgb(245, 247, 251);
@@ -98,13 +101,18 @@ internal sealed class ControlPanelForm : Form
         BuildLayout();
 
         _pollTimer = new System.Windows.Forms.Timer { Interval = 2500 };
-        _pollTimer.Tick += async (_, _) => await RefreshLiveStatusAsync();
+        _pollTimer.Tick += async (_, _) =>
+        {
+            await RefreshLiveStatusAsync();
+            if (_tabs.SelectedIndex == 1)
+                await RefreshRegisteredCarsAsync();
+        };
 
         Shown += async (_, _) =>
         {
             await LoadConfigurationIntoFormAsync();
             await RefreshLiveStatusAsync();
-            await RefreshApiTokensAsync();
+            await RefreshRegisteredCarsAsync();
             _pollTimer.Start();
         };
 
@@ -131,7 +139,7 @@ internal sealed class ControlPanelForm : Form
 
         var lblTitle = new Label
         {
-            Text = "Digital Connect+ Server",
+            Text = "Digital Control+ Server",
             ForeColor = Color.White,
             Font = new Font("Segoe UI Semibold", 14.5f, FontStyle.Bold),
             AutoSize = true,
@@ -174,7 +182,7 @@ internal sealed class ControlPanelForm : Form
         header.Controls.Add(_lblServiceState);
         header.Controls.Add(headerBtns);
 
-        // Friendly Guided First-Time Setup Banner
+        // Guided First-Time Domain Banner
         _setupBanner.Dock = DockStyle.Top;
         _setupBanner.Height = 38;
         _setupBanner.BackColor = Color.FromArgb(255, 244, 212);
@@ -184,7 +192,7 @@ internal sealed class ControlPanelForm : Form
         _lblBannerText.Dock = DockStyle.Fill;
         _lblBannerText.ForeColor = Color.FromArgb(115, 72, 0);
         _lblBannerText.TextAlign = ContentAlignment.MiddleLeft;
-        _lblBannerText.Text = "Welcome! Step 1: Click 'Connection & SSL' below and enter the domain name you bought.";
+        _lblBannerText.Text = "Welcome! Open 'Connection & SSL' below and enter the domain name you bought.";
 
         var btnGoSetup = new Button
         {
@@ -193,7 +201,7 @@ internal sealed class ControlPanelForm : Form
             Width = 135,
             FlatStyle = FlatStyle.System
         };
-        btnGoSetup.Click += (_, _) => _tabs.SelectedIndex = 1;
+        btnGoSetup.Click += (_, _) => _tabs.SelectedIndex = 2;
         _setupBanner.Controls.Add(_lblBannerText);
         _setupBanner.Controls.Add(btnGoSetup);
 
@@ -243,16 +251,22 @@ internal sealed class ControlPanelForm : Form
         footer.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 10 });
         footer.Controls.Add(btnSave);
 
-        // 3 Clean, Approachable Tabs
+        // Tabs
         _tabs = new TabControl
         {
             Dock = DockStyle.Fill,
-            Padding = new Point(16, 7),
+            Padding = new Point(14, 7),
             Font = new Font("Segoe UI Semibold", 9.8f)
         };
         _tabs.TabPages.Add(BuildOverviewTab());
+        _tabs.TabPages.Add(BuildCarsTab());
         _tabs.TabPages.Add(BuildConnectionTab());
         _tabs.TabPages.Add(BuildAccessTab());
+        _tabs.SelectedIndexChanged += async (_, _) =>
+        {
+            if (_tabs.SelectedIndex == 1)
+                await RefreshRegisteredCarsAsync();
+        };
 
         Controls.Add(_tabs);
         Controls.Add(_setupBanner);
@@ -261,7 +275,7 @@ internal sealed class ControlPanelForm : Form
     }
 
     // =========================================================================
-    // TAB 1: OVERVIEW (Copy-Paste App Details + Simple Live Stats)
+    // TAB 1: OVERVIEW
     // =========================================================================
     private TabPage BuildOverviewTab()
     {
@@ -272,7 +286,6 @@ internal sealed class ControlPanelForm : Form
             Font = new Font("Segoe UI", 9.5f)
         };
 
-        // Card 1: What to enter in the Phone & Car Apps!
         var appCard = new GroupBox
         {
             Text = "Phone & Car App Connection Info",
@@ -291,9 +304,9 @@ internal sealed class ControlPanelForm : Form
         });
         _txtAppUrlDisplay.ReadOnly = true;
         _txtAppUrlDisplay.Location = new Point(160, 4);
-        _txtAppUrlDisplay.Width = 430;
+        _txtAppUrlDisplay.Width = 440;
         _txtAppUrlDisplay.BackColor = Color.FromArgb(245, 248, 252);
-        var btnCopyUrl = new Button { Text = "Copy URL", Location = new Point(598, 3), Width = 105, Height = 28 };
+        var btnCopyUrl = new Button { Text = "Copy URL", Location = new Point(608, 3), Width = 105, Height = 28 };
         btnCopyUrl.Click += (_, _) =>
         {
             if (_txtAppUrlDisplay.Text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -303,7 +316,7 @@ internal sealed class ControlPanelForm : Form
             }
             else
             {
-                _tabs.SelectedIndex = 1;
+                _tabs.SelectedIndex = 2;
             }
         };
         urlRow.Controls.AddRange([_txtAppUrlDisplay, btnCopyUrl]);
@@ -313,22 +326,22 @@ internal sealed class ControlPanelForm : Form
         _pnlAppTokenRow.Visible = false;
         _pnlAppTokenRow.Controls.Add(new Label
         {
-            Text = "Secret Access Key:",
+            Text = "Server Password / Code:",
             Location = new Point(2, 7),
             Width = 155,
             ForeColor = Color.FromArgb(55, 65, 85)
         });
         _txtAppTokenDisplay.ReadOnly = true;
         _txtAppTokenDisplay.Location = new Point(160, 4);
-        _txtAppTokenDisplay.Width = 430;
+        _txtAppTokenDisplay.Width = 440;
         _txtAppTokenDisplay.BackColor = Color.FromArgb(245, 248, 252);
-        var btnCopyTok = new Button { Text = "Copy Key", Location = new Point(598, 3), Width = 105, Height = 28 };
+        var btnCopyTok = new Button { Text = "Copy Code", Location = new Point(608, 3), Width = 105, Height = 28 };
         btnCopyTok.Click += (_, _) =>
         {
             if (!string.IsNullOrEmpty(_txtAppTokenDisplay.Text))
             {
                 Clipboard.SetText(_txtAppTokenDisplay.Text);
-                _lblFooterStatus.Text = "Copied Secret Access Key to clipboard!";
+                _lblFooterStatus.Text = "Copied Server Password / Code to clipboard!";
             }
         };
         _pnlAppTokenRow.Controls.AddRange([_txtAppTokenDisplay, btnCopyTok]);
@@ -342,7 +355,6 @@ internal sealed class ControlPanelForm : Form
         appCard.Controls.Add(urlRow);
         appCard.Controls.Add(_valCertSummary);
 
-        // Card 2: 4 Friendly Stat Tiles
         var statsGrid = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
@@ -355,12 +367,11 @@ internal sealed class ControlPanelForm : Form
             statsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
         statsGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
-        statsGrid.Controls.Add(CreateMetricCard("Paired Cars", _valCars, "0"), 0, 0);
+        statsGrid.Controls.Add(CreateMetricCard("Registered Cars", _valCars, "0"), 0, 0);
         statsGrid.Controls.Add(CreateMetricCard("Cars Connected Now", _valActivePolls, "0"), 1, 0);
         statsGrid.Controls.Add(CreateMetricCard("Waiting Commands", _valQueued, "0"), 2, 0);
         statsGrid.Controls.Add(CreateMetricCard("Requests / Minute", _valReqMin, "0"), 3, 0);
 
-        // Card 3: Activity Feed
         var feedBox = new GroupBox
         {
             Text = "Recent Server Activity (All vehicle commands stay end-to-end encrypted)",
@@ -379,7 +390,112 @@ internal sealed class ControlPanelForm : Form
     }
 
     // =========================================================================
-    // TAB 2: CONNECTION & SSL (Guided Plain-English Setup)
+    // TAB 2: REGISTERED CARS (Server-Level Car Management & Cleanup)
+    // =========================================================================
+    private TabPage BuildCarsTab()
+    {
+        var page = new TabPage("Registered Cars")
+        {
+            BackColor = Color.White,
+            Padding = new Padding(18),
+            Font = new Font("Segoe UI", 9.5f)
+        };
+
+        var topBar = new Panel { Dock = DockStyle.Top, Height = 78 };
+
+        _lblCarsCountSummary.Text = "Registered cars connected to this server:";
+        _lblCarsCountSummary.Font = new Font("Segoe UI Semibold", 10f);
+        _lblCarsCountSummary.AutoSize = true;
+        _lblCarsCountSummary.Location = new Point(2, 2);
+
+        var lblSub = new Label
+        {
+            Text = "Tip: Select your own car below and give it a nickname so you recognize it later. Removing an active car is safe — if it's still running the app, it will re-register automatically.",
+            ForeColor = Color.FromArgb(90, 102, 122),
+            Font = new Font("Segoe UI", 8.5f),
+            AutoSize = true,
+            Location = new Point(2, 23)
+        };
+
+        var actionsRow = new FlowLayoutPanel
+        {
+            Location = new Point(0, 44),
+            Size = new Size(850, 34),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+            WrapContents = false
+        };
+
+        var btnRefreshCars = new Button { Text = "Refresh", Width = 85, Height = 28 };
+        btnRefreshCars.Click += async (_, _) => await RefreshRegisteredCarsAsync();
+
+        _txtCarNote.PlaceholderText = "Nickname for selected car (e.g. My Ioniq 5)";
+        _txtCarNote.Width = 245;
+
+        var btnSaveNote = new Button { Text = "Set Nickname", Width = 105, Height = 28 };
+        btnSaveNote.Click += async (_, _) => await SaveSelectedCarNoteAsync();
+
+        var btnRemoveCar = new Button
+        {
+            Text = "Remove Selected",
+            Width = 130,
+            Height = 28,
+            ForeColor = Color.FromArgb(165, 35, 35)
+        };
+        btnRemoveCar.Click += async (_, _) => await DeleteSelectedCarAsync();
+
+        _cmbPruneDays.DropDownStyle = ComboBoxStyle.DropDownList;
+        _cmbPruneDays.Width = 150;
+        _cmbPruneDays.Items.AddRange([
+            new PruneDaysChoice(30, "Inactive > 30 days"),
+            new PruneDaysChoice(60, "Inactive > 60 days"),
+            new PruneDaysChoice(90, "Inactive > 90 days"),
+            new PruneDaysChoice(7, "Inactive > 7 days")
+        ]);
+        _cmbPruneDays.SelectedIndex = 0;
+
+        var btnPrune = new Button { Text = "Clean Up Old Cars", Width = 135, Height = 28 };
+        btnPrune.Click += async (_, _) => await PruneInactiveCarsFromUiAsync();
+
+        actionsRow.Controls.AddRange([
+            btnRefreshCars,
+            new Panel { Width = 8, Height = 1 },
+            _txtCarNote, btnSaveNote,
+            new Panel { Width = 8, Height = 1 },
+            btnRemoveCar,
+            new Panel { Width = 8, Height = 1 },
+            _cmbPruneDays, btnPrune
+        ]);
+
+        topBar.Controls.AddRange([_lblCarsCountSummary, lblSub, actionsRow]);
+
+        _lstCars.Dock = DockStyle.Fill;
+        _lstCars.View = View.Details;
+        _lstCars.FullRowSelect = true;
+        _lstCars.MultiSelect = false;
+        _lstCars.GridLines = true;
+        _lstCars.Columns.Add("Nickname / Label", 150);
+        _lstCars.Columns.Add("Car Relay ID", 225);
+        _lstCars.Columns.Add("Paired Phones", 210);
+        _lstCars.Columns.Add("Waiting Cmds", 95);
+        _lstCars.Columns.Add("Last Seen", 125);
+        _lstCars.Columns.Add("First Registered", 130);
+
+        _lstCars.SelectedIndexChanged += (_, _) =>
+        {
+            if (_lstCars.SelectedItems.Count > 0 && _lstCars.SelectedItems[0].Tag is TrayRegisteredCarDto car)
+            {
+                _txtCarNote.Text = car.AdminNote ?? "";
+            }
+        };
+
+        page.Controls.Add(_lstCars);
+        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
+        page.Controls.Add(topBar);
+        return page;
+    }
+
+    // =========================================================================
+    // TAB 3: CONNECTION & SSL
     // =========================================================================
     private TabPage BuildConnectionTab()
     {
@@ -391,7 +507,6 @@ internal sealed class ControlPanelForm : Form
             AutoScroll = true
         };
 
-        // Step 1: Domain Name
         var step1 = new GroupBox
         {
             Text = "Step 1 — Your Domain Name",
@@ -418,7 +533,6 @@ internal sealed class ControlPanelForm : Form
         };
         step1.Controls.AddRange([lblDom, _txtDomain, lblDomHint]);
 
-        // Step 2: How is this computer connected?
         var step2 = new GroupBox
         {
             Text = "Step 2 — How is this computer connected to the internet?",
@@ -445,16 +559,10 @@ internal sealed class ControlPanelForm : Form
 
         step2.Controls.AddRange([_radLetsEncrypt, _radReverseProxy, _radExistingCert]);
 
-        // --- Dynamic Card A: Let's Encrypt ---
         BuildLetsEncryptCard();
-
-        // --- Dynamic Card B: Reverse Proxy / Firewall ---
         BuildReverseProxyCard();
-
-        // --- Dynamic Card C: Existing Certificate ---
         BuildExistingCertCard();
 
-        // Subtle Advanced Link at the bottom
         var bottomAdvPanel = new Panel { Dock = DockStyle.Top, Height = 36, Padding = new Padding(4, 8, 4, 0) };
         var lnkAdv = new LinkLabel
         {
@@ -470,7 +578,6 @@ internal sealed class ControlPanelForm : Form
         };
         bottomAdvPanel.Controls.Add(lnkAdv);
 
-        // Add in reverse DockStyle.Top order
         page.Controls.Add(bottomAdvPanel);
         page.Controls.Add(_cardExistingCert);
         page.Controls.Add(_cardProxy);
@@ -491,7 +598,7 @@ internal sealed class ControlPanelForm : Form
 
         var lblInfo = new Label
         {
-            Text = "Digital Connect+ will automatically get and renew a free Let's Encrypt certificate every 60 days.\n" +
+            Text = "Digital Control+ will automatically get and renew a free Let's Encrypt certificate every 60 days.\n" +
                    "Router checklist: Forward TCP Port 80 and TCP Port 443 on your router to this Windows PC.",
             Location = new Point(16, 12),
             AutoSize = true,
@@ -624,7 +731,7 @@ internal sealed class ControlPanelForm : Form
     }
 
     // =========================================================================
-    // TAB 3: ACCESS & PROTECTION (Simple Security Modes + Sensible Limits)
+    // TAB 4: ACCESS & PROTECTION (Streamlined: Open vs Private Password/Code!)
     // =========================================================================
     private TabPage BuildAccessTab()
     {
@@ -638,97 +745,91 @@ internal sealed class ControlPanelForm : Form
 
         var modeBox = new GroupBox
         {
-            Text = "Who is allowed to use this server?",
+            Text = "Server Access Mode",
             Dock = DockStyle.Top,
-            Height = 132,
-            Padding = new Padding(14, 10, 14, 8)
+            Height = 148,
+            Padding = new Padding(14, 12, 14, 10)
         };
 
-        _radAuthPersonalAuto.Text = "Personal Mode (Easiest) — Only phones paired over Bluetooth inside your car are accepted";
-        _radAuthPersonalAuto.AutoSize = true;
-        _radAuthPersonalAuto.Location = new Point(16, 26);
+        _radAuthOpen.Text = "Open Server — Anyone with your Server URL can link their car & phone";
+        _radAuthOpen.Font = new Font("Segoe UI Semibold", 9.8f);
+        _radAuthOpen.AutoSize = true;
+        _radAuthOpen.Location = new Point(16, 26);
 
-        _radAuthSharedKey.Text = "Personal Mode + Extra Secret Key — Also require a server password pasted into your app";
-        _radAuthSharedKey.AutoSize = true;
-        _radAuthSharedKey.Location = new Point(16, 58);
-
-        _radAuthMultiUser.Text = "Community / Multi-User Mode — Separate user accounts or invite keys with per-user car limits";
-        _radAuthMultiUser.AutoSize = true;
-        _radAuthMultiUser.Location = new Point(16, 90);
-
-        _radAuthPersonalAuto.CheckedChanged += (_, _) => UpdateAuthModeCards();
-        _radAuthSharedKey.CheckedChanged += (_, _) => UpdateAuthModeCards();
-        _radAuthMultiUser.CheckedChanged += (_, _) => UpdateAuthModeCards();
-
-        modeBox.Controls.AddRange([_radAuthPersonalAuto, _radAuthSharedKey, _radAuthMultiUser]);
-
-        // Dynamic Card: Shared Secret Key
-        _pnlSharedKeyCard.Dock = DockStyle.Top;
-        _pnlSharedKeyCard.Height = 76;
-        _pnlSharedKeyCard.BackColor = Color.FromArgb(244, 248, 254);
-        _pnlSharedKeyCard.Padding = new Padding(14);
-        _pnlSharedKeyCard.Controls.Add(new Label
+        var lblOpenDesc = new Label
         {
-            Text = "Paste this Secret Key into 'Optional Server Token' in your phone & car apps:",
-            Location = new Point(14, 10),
-            AutoSize = true
+            Text = "Safe for both personal and public/community servers: every car and phone must pair directly over Bluetooth first,\n" +
+                   "and every command is cryptographically signed and end-to-end encrypted so users can never touch anyone else's car.",
+            ForeColor = Color.FromArgb(85, 98, 118),
+            Font = new Font("Segoe UI", 8.8f),
+            AutoSize = true,
+            Location = new Point(38, 49)
+        };
+
+        _radAuthPrivateCode.Text = "Private Server — Require a Server Password / Invite Code you choose";
+        _radAuthPrivateCode.Font = new Font("Segoe UI Semibold", 9.8f);
+        _radAuthPrivateCode.AutoSize = true;
+        _radAuthPrivateCode.Location = new Point(16, 94);
+
+        var lblPrivateDesc = new Label
+        {
+            Text = "Only people who know your password/invite code can register or use this server. Stays fixed until you change it.",
+            ForeColor = Color.FromArgb(85, 98, 118),
+            Font = new Font("Segoe UI", 8.8f),
+            AutoSize = true,
+            Location = new Point(38, 117)
+        };
+
+        _radAuthOpen.CheckedChanged += (_, _) => UpdateAuthModeCards();
+        _radAuthPrivateCode.CheckedChanged += (_, _) => UpdateAuthModeCards();
+
+        modeBox.Controls.AddRange([_radAuthOpen, lblOpenDesc, _radAuthPrivateCode, lblPrivateDesc]);
+
+        // Private Server Password / Invite Code Card
+        _pnlPrivateCodeCard.Dock = DockStyle.Top;
+        _pnlPrivateCodeCard.Height = 104;
+        _pnlPrivateCodeCard.BackColor = Color.FromArgb(244, 248, 254);
+        _pnlPrivateCodeCard.Padding = new Padding(16);
+
+        _pnlPrivateCodeCard.Controls.Add(new Label
+        {
+            Text = "Choose a simple Server Password / Invite Code (enter this in your Car & Phone app's 'Server Token' box):",
+            Location = new Point(16, 12),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(40, 62, 96)
         });
-        _txtSharedToken.Location = new Point(14, 34);
-        _txtSharedToken.Width = 440;
-        var btnCopyShared = new Button { Text = "Copy Key", Location = new Point(462, 32), Width = 95, Height = 28 };
-        btnCopyShared.Click += (_, _) =>
+
+        _txtServerPassword.PlaceholderText = "Example: mygarage2026";
+        _txtServerPassword.Location = new Point(16, 40);
+        _txtServerPassword.Width = 340;
+        _txtServerPassword.UseSystemPasswordChar = false;
+
+        _chkShowServerPassword.Text = "Hide characters";
+        _chkShowServerPassword.AutoSize = true;
+        _chkShowServerPassword.Location = new Point(370, 43);
+        _chkShowServerPassword.CheckedChanged += (_, _) =>
+            _txtServerPassword.UseSystemPasswordChar = _chkShowServerPassword.Checked;
+
+        var btnCopyCode = new Button { Text = "Copy Code", Location = new Point(500, 38), Width = 105, Height = 29 };
+        btnCopyCode.Click += (_, _) =>
         {
-            if (!string.IsNullOrEmpty(_txtSharedToken.Text))
+            if (!string.IsNullOrEmpty(_txtServerPassword.Text))
             {
-                Clipboard.SetText(_txtSharedToken.Text);
-                _lblFooterStatus.Text = "Copied Secret Key to clipboard!";
+                Clipboard.SetText(_txtServerPassword.Text);
+                _lblFooterStatus.Text = "Copied Server Password / Code to clipboard!";
             }
         };
-        var btnNewShared = new Button { Text = "Generate New Key", Location = new Point(564, 32), Width = 140, Height = 28 };
-        btnNewShared.Click += (_, _) => _txtSharedToken.Text = AdminIpcClient.GenerateRandomToken();
-        _pnlSharedKeyCard.Controls.AddRange([_txtSharedToken, btnCopyShared, btnNewShared]);
 
-        // Dynamic Card: Multi-User Accounts & Invite Keys
-        _pnlMultiUserCard.Dock = DockStyle.Top;
-        _pnlMultiUserCard.Height = 215;
-        _pnlMultiUserCard.BackColor = Color.FromArgb(244, 248, 254);
-        _pnlMultiUserCard.Padding = new Padding(14);
+        var lblCodeHint = new Label
+        {
+            Text = "Protected over HTTPS TLS — easy to type on your car screen, and never changes unless you edit it here.",
+            Location = new Point(16, 74),
+            AutoSize = true,
+            ForeColor = Color.FromArgb(90, 102, 122),
+            Font = new Font("Segoe UI", 8.5f)
+        };
 
-        _chkAllowPublicReg.Text = "Allow users to create an account directly inside the app";
-        _chkAllowPublicReg.AutoSize = true;
-        _chkAllowPublicReg.Location = new Point(14, 12);
-
-        var lblMaxCars = new Label { Text = "Max cars allowed per user:", Location = new Point(420, 14), AutoSize = true };
-        _numMaxCars.Minimum = 1; _numMaxCars.Maximum = 500; _numMaxCars.Value = 5;
-        _numMaxCars.Location = new Point(595, 11);
-        _numMaxCars.Width = 75;
-
-        _txtNewTokenLabel.PlaceholderText = "Friend or vehicle name (e.g. Alex's Ioniq 5)";
-        _txtNewTokenLabel.Location = new Point(14, 44);
-        _txtNewTokenLabel.Width = 280;
-
-        var btnCreateInvite = new Button { Text = "Create Invite Key", Location = new Point(302, 42), Width = 135, Height = 28 };
-        btnCreateInvite.Click += async (_, _) => await CreateApiTokenFromUiAsync();
-
-        var btnRevokeInvite = new Button { Text = "Revoke Selected", Location = new Point(445, 42), Width = 130, Height = 28 };
-        btnRevokeInvite.Click += async (_, _) => await RevokeSelectedTokenFromUiAsync();
-
-        _lstApiTokens.Location = new Point(14, 78);
-        _lstApiTokens.Size = new Size(760, 122);
-        _lstApiTokens.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        _lstApiTokens.View = View.Details;
-        _lstApiTokens.FullRowSelect = true;
-        _lstApiTokens.GridLines = true;
-        _lstApiTokens.Columns.Add("ID", 50);
-        _lstApiTokens.Columns.Add("Name / Label", 250);
-        _lstApiTokens.Columns.Add("Key Preview", 160);
-        _lstApiTokens.Columns.Add("Max Cars", 90);
-        _lstApiTokens.Columns.Add("Status", 100);
-
-        _pnlMultiUserCard.Controls.AddRange([
-            _chkAllowPublicReg, lblMaxCars, _numMaxCars,
-            _txtNewTokenLabel, btnCreateInvite, btnRevokeInvite, _lstApiTokens
-        ]);
+        _pnlPrivateCodeCard.Controls.AddRange([_txtServerPassword, _chkShowServerPassword, btnCopyCode, lblCodeHint]);
 
         // Traffic & Flood Protection Box
         var limitsBox = new GroupBox
@@ -755,10 +856,9 @@ internal sealed class ControlPanelForm : Form
         limitsBox.Controls.Add(flowLimits);
 
         page.Controls.Add(limitsBox);
-        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
-        page.Controls.Add(_pnlMultiUserCard);
-        page.Controls.Add(_pnlSharedKeyCard);
-        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 8 });
+        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
+        page.Controls.Add(_pnlPrivateCodeCard);
+        page.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 10 });
         page.Controls.Add(modeBox);
         return page;
     }
@@ -774,8 +874,7 @@ internal sealed class ControlPanelForm : Form
     private void UpdateAuthModeCards()
     {
         if (_suppressModeEvents) return;
-        _pnlSharedKeyCard.Visible = _radAuthSharedKey.Checked;
-        _pnlMultiUserCard.Visible = _radAuthMultiUser.Checked;
+        _pnlPrivateCodeCard.Visible = _radAuthPrivateCode.Checked;
     }
 
     private static void PopulateAdapterChoices(ComboBox cmb)
@@ -847,7 +946,11 @@ internal sealed class ControlPanelForm : Form
         if (ipc is { Ok: true, Status: not null })
         {
             TrayLiveStatusDto st = ipc.Status;
-            _lblServiceState.Text = $"Online & Running  •  v{st.Version}  •  Up {FormatUptime(st.UptimeSeconds)}";
+            string modeTag = string.Equals(st.AuthMode, "shared_token", StringComparison.OrdinalIgnoreCase)
+                ? "Private Mode"
+                : "Open Mode";
+
+            _lblServiceState.Text = $"Online ({modeTag})  •  v{st.Version}  •  Up {FormatUptime(st.UptimeSeconds)}";
             _lblServiceState.ForeColor = Color.FromArgb(120, 235, 165);
 
             _btnStartStopSvc.Text = "Stop Server";
@@ -865,9 +968,9 @@ internal sealed class ControlPanelForm : Form
                 ? "Not set yet — click 'Connection & SSL' tab to enter your domain"
                 : normalizedUrl;
 
-            bool isSharedMode = string.Equals(st.AuthMode, "shared_token", StringComparison.OrdinalIgnoreCase);
-            _pnlAppTokenRow.Visible = isSharedMode;
-            if (isSharedMode)
+            bool isPrivateMode = string.Equals(st.AuthMode, "shared_token", StringComparison.OrdinalIgnoreCase);
+            _pnlAppTokenRow.Visible = isPrivateMode;
+            if (isPrivateMode)
                 _txtAppTokenDisplay.Text = _loadedSettings.ServerSharedToken;
 
             _valCertSummary.Text = $"Listener: {st.ListenerSummary}   |   SSL: {st.CertificateStatus}";
@@ -894,6 +997,151 @@ internal sealed class ControlPanelForm : Form
         _btnRestartSvc.Enabled = svcInstalled;
     }
 
+    // =========================================================================
+    // CAR MANAGEMENT ACTIONS
+    // =========================================================================
+    private async Task RefreshRegisteredCarsAsync()
+    {
+        TrayIpcResponse? resp = await AdminIpcClient.SendAsync(new TrayIpcCommand { Action = "list_cars" }, 2000);
+        if (resp?.Cars == null) return;
+        PopulateCarsList(resp.Cars);
+    }
+
+    private void PopulateCarsList(List<TrayRegisteredCarDto> cars)
+    {
+        string? selectedCarId = _lstCars.SelectedItems.Count > 0 && _lstCars.SelectedItems[0].Tag is TrayRegisteredCarDto prev
+            ? prev.CarId
+            : null;
+
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _lblCarsCountSummary.Text = $"Registered Cars ({cars.Count} total)";
+
+        _lstCars.BeginUpdate();
+        _lstCars.Items.Clear();
+        foreach (TrayRegisteredCarDto c in cars)
+        {
+            string label = string.IsNullOrWhiteSpace(c.AdminNote) ? "—" : c.AdminNote;
+            string phonesText = c.PairedPhoneCount == 0
+                ? "0 phones"
+                : string.IsNullOrWhiteSpace(c.PairedPhonesSummary)
+                    ? $"{c.PairedPhoneCount} phone(s)"
+                    : $"{c.PairedPhoneCount} ({c.PairedPhonesSummary})";
+
+            var item = new ListViewItem(label) { Tag = c };
+            item.SubItems.Add(c.CarId);
+            item.SubItems.Add(phonesText);
+            item.SubItems.Add(c.QueuedCommandCount.ToString());
+            item.SubItems.Add(FormatRelativeAge(nowMs, c.LastSeenAtMs));
+            item.SubItems.Add(DateTimeOffset.FromUnixTimeMilliseconds(c.CreatedAtMs).ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+
+            if (selectedCarId != null && string.Equals(selectedCarId, c.CarId, StringComparison.Ordinal))
+                item.Selected = true;
+
+            _lstCars.Items.Add(item);
+        }
+        _lstCars.EndUpdate();
+    }
+
+    private async Task SaveSelectedCarNoteAsync()
+    {
+        if (_lstCars.SelectedItems.Count == 0 || _lstCars.SelectedItems[0].Tag is not TrayRegisteredCarDto car)
+        {
+            MessageBox.Show(this, "Select a car in the list first.", "Set Nickname", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        TrayIpcResponse? resp = await AdminIpcClient.SendAsync(new TrayIpcCommand
+        {
+            Action = "set_car_note",
+            CarId = car.CarId,
+            CarNote = _txtCarNote.Text.Trim()
+        }, 3000);
+
+        if (resp is { Ok: true })
+        {
+            _lblFooterStatus.Text = "Saved car nickname.";
+            if (resp.Cars != null)
+                PopulateCarsList(resp.Cars);
+        }
+        else
+        {
+            MessageBox.Show(this, resp?.Message ?? "Click 'Unlock Admin' at the top right to edit cars.", "Set Nickname", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task DeleteSelectedCarAsync()
+    {
+        if (_lstCars.SelectedItems.Count == 0 || _lstCars.SelectedItems[0].Tag is not TrayRegisteredCarDto car)
+        {
+            MessageBox.Show(this, "Select a car to remove first.", "Remove Car", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        string display = string.IsNullOrWhiteSpace(car.AdminNote) ? car.CarId : $"{car.AdminNote} ({car.CarId})";
+        if (MessageBox.Show(this,
+                $"Remove '{display}' and its queued commands/telemetry from this server?",
+                "Confirm Remove Car",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        TrayIpcResponse? resp = await AdminIpcClient.SendAsync(new TrayIpcCommand
+        {
+            Action = "delete_car",
+            CarId = car.CarId
+        }, 3000);
+
+        if (resp is { Ok: true })
+        {
+            _txtCarNote.Clear();
+            _lblFooterStatus.Text = resp.Message ?? "Car removed.";
+            if (resp.Cars != null)
+                PopulateCarsList(resp.Cars);
+            await RefreshLiveStatusAsync();
+        }
+        else
+        {
+            MessageBox.Show(this, resp?.Message ?? "Click 'Unlock Admin' at the top right to remove cars.", "Remove Car", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private async Task PruneInactiveCarsFromUiAsync()
+    {
+        int days = (_cmbPruneDays.SelectedItem as PruneDaysChoice)?.Days ?? 30;
+        if (MessageBox.Show(this,
+                $"Remove all cars that haven't connected to this server in more than {days} days?",
+                "Clean Up Inactive Cars",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        TrayIpcResponse? resp = await AdminIpcClient.SendAsync(new TrayIpcCommand
+        {
+            Action = "prune_inactive_cars",
+            InactiveDays = days
+        }, 4000);
+
+        if (resp is { Ok: true })
+        {
+            _lblFooterStatus.Text = resp.Message ?? "Cleanup complete.";
+            if (resp.Cars != null)
+                PopulateCarsList(resp.Cars);
+            await RefreshLiveStatusAsync();
+            MessageBox.Show(this, resp.Message ?? "Cleanup complete.", "Clean Up Old Cars", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        else
+        {
+            MessageBox.Show(this, resp?.Message ?? "Click 'Unlock Admin' at the top right to clean up cars.", "Clean Up Old Cars", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    // =========================================================================
+    // LOAD & SAVE CONFIGURATION
+    // =========================================================================
     private async Task LoadConfigurationIntoFormAsync()
     {
         TrayIpcResponse? ipc = await AdminIpcClient.SendAsync(new TrayIpcCommand { Action = "get_settings" }, 1500);
@@ -904,7 +1152,6 @@ internal sealed class ControlPanelForm : Form
         TrayServerSettings s = _loadedSettings;
         _suppressModeEvents = true;
 
-        // Show clean domain without clutter, or empty if unconfigured
         _txtDomain.Text = CleanDomainForInput(s.PublicUrl);
         _txtLeEmail.Text = s.LetsEncryptEmail;
 
@@ -944,15 +1191,11 @@ internal sealed class ControlPanelForm : Form
 
         string auth = (s.AuthMode ?? "").ToLowerInvariant();
         if (auth is "shared_token" or "shared")
-            _radAuthSharedKey.Checked = true;
-        else if (auth is "accounts" or "account_plus_device_pop")
-            _radAuthMultiUser.Checked = true;
+            _radAuthPrivateCode.Checked = true;
         else
-            _radAuthPersonalAuto.Checked = true;
+            _radAuthOpen.Checked = true;
 
-        _txtSharedToken.Text = s.ServerSharedToken;
-        _chkAllowPublicReg.Checked = s.AllowPublicAccountRegistration;
-        _numMaxCars.Value = Math.Clamp(s.MaxCarsPerAccount, 1, 500);
+        _txtServerPassword.Text = s.ServerSharedToken;
         _numRateCar.Value = Math.Clamp(s.RateLimitPerCarPerMinute, 5, 50000);
         _numRateIp.Value = Math.Clamp(s.RateLimitPerIpPerMinute, 5, 100000);
         _numMaxQueued.Value = Math.Clamp(s.MaxQueuedCommandsPerCar, 1, 200);
@@ -966,6 +1209,16 @@ internal sealed class ControlPanelForm : Form
     private async Task SaveConfigurationFromFormAsync()
     {
         if (!_settingsLoadedOnce) return;
+
+        if (_radAuthPrivateCode.Checked && string.IsNullOrWhiteSpace(_txtServerPassword.Text))
+        {
+            _tabs.SelectedIndex = 3;
+            _txtServerPassword.Focus();
+            MessageBox.Show(this,
+                "Please enter a Server Password / Invite Code for Private Server mode (or choose Open Server).",
+                "Password Required", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
 
         TrayServerSettings s = _loadedSettings;
 
@@ -1003,7 +1256,6 @@ internal sealed class ControlPanelForm : Form
             s.EnableHttpAcmeListener = false;
             s.TrustForwardedHeaders = true;
 
-            // Automatically ensure default LAN gateway IP (e.g. 10.0.1.1) is trusted for client IP forwarding!
             string? gw = DetectDefaultGatewayIp();
             if (!string.IsNullOrEmpty(gw) && !s.TrustedProxyIps.Contains(gw, StringComparer.OrdinalIgnoreCase))
                 s.TrustedProxyIps.Add(gw);
@@ -1039,15 +1291,8 @@ internal sealed class ControlPanelForm : Form
             }
         }
 
-        s.AuthMode = _radAuthSharedKey.Checked
-            ? "shared_token"
-            : _radAuthMultiUser.Checked
-                ? "account_plus_device_pop"
-                : "device_pop_only";
-
-        s.ServerSharedToken = _txtSharedToken.Text.Trim();
-        s.AllowPublicAccountRegistration = _chkAllowPublicReg.Checked;
-        s.MaxCarsPerAccount = (int)_numMaxCars.Value;
+        s.AuthMode = _radAuthPrivateCode.Checked ? "shared_token" : "device_pop_only";
+        s.ServerSharedToken = _txtServerPassword.Text.Trim();
         s.RateLimitPerCarPerMinute = (int)_numRateCar.Value;
         s.RateLimitPerIpPerMinute = (int)_numRateIp.Value;
         s.MaxQueuedCommandsPerCar = (int)_numMaxQueued.Value;
@@ -1091,9 +1336,6 @@ internal sealed class ControlPanelForm : Form
         await RefreshLiveStatusAsync();
     }
 
-    // =========================================================================
-    // ONE-CLICK PLAIN-ENGLISH CONNECTION SELF-TEST!
-    // =========================================================================
     private async Task RunConnectionSelfTestAsync()
     {
         _btnTestConnection.Enabled = false;
@@ -1102,7 +1344,6 @@ internal sealed class ControlPanelForm : Form
 
         try
         {
-            // Check 1: Background Service
             TrayIpcResponse? ipc = await AdminIpcClient.SendAsync(new TrayIpcCommand { Action = "get_status" }, 2000);
             if (ipc is not { Ok: true, Status: not null })
             {
@@ -1111,9 +1352,8 @@ internal sealed class ControlPanelForm : Form
                     "Connection Test", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            report.AppendLine("✔ Step 1: Digital Connect+ background server is running.");
+            report.AppendLine("✔ Step 1: Digital Control+ background server is running.");
 
-            // Check 2: Local Port Reachability
             TrayServerSettings s = _loadedSettings;
             string localIp = s.ListenInterface is "0.0.0.0" or "::" or "" ? "127.0.0.1" : s.ListenInterface;
             string localScheme = string.Equals(s.TlsMode, "ReverseProxyHttp", StringComparison.OrdinalIgnoreCase) ? "http" : "https";
@@ -1139,7 +1379,6 @@ internal sealed class ControlPanelForm : Form
                 report.AppendLine($"✖ Step 2: Could not connect locally to {localHealthUrl} ({ex.Message}).");
             }
 
-            // Check 3: Public Domain Reachability
             string publicUrl = FormatDisplayPublicUrl(ipc.Status.PublicUrl);
             if (string.IsNullOrEmpty(publicUrl))
             {
@@ -1163,7 +1402,7 @@ internal sealed class ControlPanelForm : Form
                 }
                 else
                 {
-                    report.AppendLine($"⚠ Step 3: {publicUrl} responded with HTTP {(int)pubResp.StatusCode}, which doesn't look like Digital Connect+ yet.");
+                    report.AppendLine($"⚠ Step 3: {publicUrl} responded with HTTP {(int)pubResp.StatusCode}, which doesn't look like Digital Control+ yet.");
                     report.AppendLine("   Check that your router / reverse proxy forwards this domain to port " + s.Port + " on this PC.");
                     MessageBox.Show(this, report.ToString(), "Connection Test — Check Router/Proxy", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
@@ -1210,72 +1449,6 @@ internal sealed class ControlPanelForm : Form
         }
     }
 
-    private async Task RefreshApiTokensAsync()
-    {
-        TrayIpcResponse? resp = await AdminIpcClient.SendAsync(new TrayIpcCommand { Action = "list_tokens" }, 2000);
-        if (resp?.ApiTokens == null) return;
-        PopulateTokensList(resp.ApiTokens);
-    }
-
-    private async Task CreateApiTokenFromUiAsync()
-    {
-        string label = string.IsNullOrWhiteSpace(_txtNewTokenLabel.Text) ? "Invite Key" : _txtNewTokenLabel.Text.Trim();
-        TrayIpcResponse? resp = await AdminIpcClient.SendAsync(new TrayIpcCommand
-        {
-            Action = "create_token",
-            TokenLabel = label,
-            MaxCars = (int)_numMaxCars.Value
-        }, 3000);
-
-        if (resp is { Ok: true, CreatedPlainToken: not null })
-        {
-            Clipboard.SetText(resp.CreatedPlainToken);
-            _txtNewTokenLabel.Clear();
-            if (resp.ApiTokens != null)
-                PopulateTokensList(resp.ApiTokens);
-
-            MessageBox.Show(this,
-                $"Invite Key created and copied to clipboard:\n\n{resp.CreatedPlainToken}\n\nShare this key with the user — for security, it is only shown once.",
-                "Invite Key Created", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        else
-        {
-            MessageBox.Show(this, resp?.Message ?? "Click 'Unlock Admin' at the top right to create invite keys.",
-                "Create Invite Key", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        }
-    }
-
-    private async Task RevokeSelectedTokenFromUiAsync()
-    {
-        if (_lstApiTokens.SelectedItems.Count == 0) return;
-        if (_lstApiTokens.SelectedItems[0].Tag is not int id) return;
-
-        TrayIpcResponse? resp = await AdminIpcClient.SendAsync(new TrayIpcCommand
-        {
-            Action = "revoke_token",
-            TokenId = id
-        }, 3000);
-
-        if (resp?.ApiTokens != null)
-            PopulateTokensList(resp.ApiTokens);
-    }
-
-    private void PopulateTokensList(List<TrayApiTokenDto> tokens)
-    {
-        _lstApiTokens.BeginUpdate();
-        _lstApiTokens.Items.Clear();
-        foreach (TrayApiTokenDto t in tokens)
-        {
-            var item = new ListViewItem(t.Id.ToString()) { Tag = t.Id };
-            item.SubItems.Add(t.Label);
-            item.SubItems.Add(t.TokenPrefix + "…");
-            item.SubItems.Add(t.MaxCars.ToString());
-            item.SubItems.Add(t.IsRevoked ? "Revoked" : "Active");
-            _lstApiTokens.Items.Add(item);
-        }
-        _lstApiTokens.EndUpdate();
-    }
-
     private void BindHttpSysSslCert()
     {
         string thumb = _txtCertThumbprint.Text.Replace(" ", "").Trim();
@@ -1316,6 +1489,16 @@ internal sealed class ControlPanelForm : Form
         _lblFooterStatus.Text = msg;
         await Task.Delay(600);
         await RefreshLiveStatusAsync();
+    }
+
+    private static string FormatRelativeAge(long nowMs, long tsMs)
+    {
+        if (tsMs <= 0) return "Never";
+        long diffSec = Math.Max(0, (nowMs - tsMs) / 1000);
+        if (diffSec < 30) return "Online now";
+        if (diffSec < 3600) return $"{diffSec / 60}m ago";
+        if (diffSec < 86400) return $"{diffSec / 3600}h ago";
+        return $"{diffSec / 86400}d ago";
     }
 
     private static string FormatDisplayPublicUrl(string? raw)
